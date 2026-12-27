@@ -1,0 +1,388 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>十年 · 城市漫游</title>
+<style>
+*{box-sizing:border-box}body{background:#192935;color:#fff0ce;margin:3vw auto;width:min(94vw,1120px);font:16px/1.6 system-ui}header,.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}h1,h2,p{margin:6px 0}small{color:#a8c9bf;letter-spacing:2px}main{display:grid;grid-template-columns:2fr 1fr;gap:16px;margin:16px 0}section,aside{border-radius:16px;overflow:hidden;background:#293f48}aside{padding:18px}section{position:relative;align-self:start}canvas{width:100%;display:block;image-rendering:pixelated}button{color:#173842;background:#f5d9a1;border:0;border-radius:9px;padding:10px 14px;font:inherit;font-weight:bold;cursor:pointer}button:hover,button.active{background:#83e0c1}section button{position:absolute;transform:translate(-50%,-50%);padding:3px 9px;box-shadow:0 3px #533e40;font-size:clamp(12px,1.4vw,17px)}aside button{width:100%;margin:6px 0;text-align:left}button:disabled{opacity:.55;cursor:default}#stats{color:#8ee2c8}#journal{border-left:3px solid #efb475;padding-left:15px;max-height:220px;overflow:auto}progress{width:100%;accent-color:#88d7bc;height:9px}@media(max-width:760px){main{grid-template-columns:1fr}}
+.people{display:grid;grid-template-columns:1fr 1fr;gap:6px}.people button,aside .row button{font-size:14px;padding:9px 5px;margin:0}.people button{background:#f6e9cf}.people button:hover{background:#95e7c6}aside .row button{width:auto;flex:1;text-align:center}.plan{border-left:4px solid #f3b760;padding:8px;background:#172c36;color:#ffdc98}aside p{font-size:15px}aside small{letter-spacing:1px}#journal{font-size:14px}
+</style>
+<header><div><small>TEN YEARS　/　V3.3 BETA 3　<span id="weather"></span></small><h1>十年 · <span id="chapter"></span></h1></div><div id="date"></div></header>
+<progress max="40" value="0"></progress><div class="row"><span id="hint"></span><strong id="stats"></strong></div>
+<main><section><canvas width="300" height="210"></canvas></section><aside></aside></main>
+<div class="row"><h2>沿途手记</h2><button id="export">导出存档</button><button id="importSave">导入存档</button><input type="file" hidden id="file" accept=".json"><button id="reset">重新开始</button></div><div id="journal"></div>
+<small>独立试玩 · <span id="saving">浏览器本地自动保存</span> · 尚未接入原版存档、创业与完整剧情 · 2027 年起为虚构情景</small>
+<script>
+const places=[
+['大学','图书馆的灯还亮着。',['旁听公开课',-50,4,0,-3],['参加社团',-80,1,4,-2]],
+['写字楼','电梯口贴着新的招聘启事。',['接一份短工',350,1,0,-9],['投简历练面试',-20,2,2,-3]],
+['银行','柜员把预算表推到你面前。',['整理账本',0,2,0,-1],['参加理财讲座',-30,2,2,-2]],
+['商业街','巷口的小店正在换招牌。',['摆摊试卖',180,1,2,-7],['逛周末集市',-90,0,2,4]],
+['咖啡厅','靠窗的位置，有人朝你招手。',['请老友喝咖啡',-60,0,4,3],['独自读书',-30,2,0,3]],
+['医院','走廊里飘着消毒水的味道。',['做一次体检',-200,0,0,18],['当志愿者',0,1,4,-4]],
+['家','玄关留着一盏暖灯。',['睡个好觉',0,0,0,12],['在家自学',0,3,0,-2]],
+['公园','风吹过树梢，长椅上落满了叶子。',['慢跑',0,0,0,8],['参加跑团',0,0,3,5]]]
+function calendar(q){
+ const y=2018+Math.floor(q/4)
+ return [y,q%4+1,y-2001,q===40?'写给十七岁的自己':y===2018?'那年十七岁':y===2019?'离开熟悉的街道':y<=2022?'世界按下暂停键':y===2023?'重新出发':y<=2025?'大人的世界':'被改变的未来']
+}
+function options(q,i){
+ const y=calendar(q)[0]
+ if(y>=2020&&y<=2022&&[0,4].includes(i))return ['门口贴着暂停开放的纸条。',['线上交流',0,1,2,-1],['回家上网课',0,3,0,-3]]
+ if(y>=2026&&i===1)return ['办公室里多了一排无人值守的终端。',['学习自动化',-120,6,0,-4],['维护系统',480,2,0,-7]]
+ return places[i].slice(1)
+}
+function step(s,i,k){
+ if(s.q>=40||s.used.includes(i))return
+ let [label,c,a,b,h]=options(s.q,i)[1+k]
+ if(i===1&&c>0)c+=Math.min(500,5*s.skill)
+ if(i===3&&c>0)c+=Math.min(300,3*s.friends)
+ if(s.cash+c<0||s.hp+h<=0||label==='维护系统'&&s.skill<35)return
+ let used=s.used.concat(i),[y,t]=calendar(s.q)
+ return {...s,cash:s.cash+c,hp:Math.min(100,s.hp+h),skill:s.skill+a,friends:s.friends+b,used:used.length===2?[]:used,q:s.q+(used.length===2?1:0),log:[y+' Q'+t+'　'+places[i][0]+' · '+label+'　现金 '+(c>=0?'+':'')+c,...s.log]}
+}
+const $=s=>document.querySelector(s),canvas=$('canvas'),ctx=canvas.getContext('2d')
+let s={q:0,cash:1000,hp:80,skill:0,friends:0,used:[],log:[]},sel=-1
+function rect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h)}
+function draw(y){
+ let cold=y>=2020&&y<=2022
+ rect(0,0,300,210,cold?'#98b3bc':['#9bcab0','#76b598','#d7af79','#c6d9d8'][s.q%4])
+ for(let x of [65,139,213]){rect(x,0,22,210,'#dcd2b4');rect(x+3,0,16,210,'#516673');for(let j=1;j<210;j+=9)rect(x+10,j,1,4,'#efd6a3')}
+ rect(0,91,300,28,'#e4d8bd');rect(0,95,300,20,'#546572')
+ for(let j=0;j<300;j+=10)rect(j,104,5,1,'#ffde9f')
+ places.forEach((p,i)=>{
+ let x=12+i%4*74,y0=i<4?26:134,h=[30,45,32,24,26,39,23,0][i]
+ let roof=['#bc6751','#446379','#6d828b','#ce7757','#a65349','#507f89','#ae5547'][i]
+ rect(x-5,y0+34,56,24,'#d9c59f')
+ if(h){
+ rect(x+4,y0+43-h,45,h,'#776b63');rect(x,y0+40-h,44,h,i===1?'#658a9c':'#f2d7ab')
+ rect(x-2,y0+38-h,48,5,roof);rect(x+2,y0+35-h,40,3,roof)
+ for(let a=4;a<42;a+=10)for(let b=7;b<h-5;b+=9){rect(x+a,y0+40-h+b,6,6,'#405664');rect(x+a,y0+40-h+b,5,4,cold?'#809fac':'#ffe39e')}
+ rect(x+18,y0+30,8,10,'#543f42')
+ if(i===5){rect(x+19,y0+2,6,16,'#bf504b');rect(x+14,y0+7,16,6,'#bf504b')}
+ if(i===3||i===4)for(let a=0;a<44;a+=5)rect(x+a,y0+25,5,6,a%2?roof:'#ffefd2')
+ }else{rect(x,y0+8,43,28,'#6cabae');rect(x+5,y0+14,19,2,'#bfe3d9')}
+ for(let a of (i===7?[0,12,31,42]:[-4,47])){rect(x+a,y0+32,3,9,'#745348');rect(x+a-4,y0+24,11,11,'#397766');rect(x+a-2,y0+21,8,9,'#75a96a')}
+ })
+ for(let j=0;j<(cold?2:11);j++){let x=(j*43+s.q*13)%296;rect(x,88,3,4,'#e9b997');rect(x,91,4,5,j%2?'#8b4841':'#37465c')}
+}
+const key='tenyears-33-3',initial=JSON.stringify(s)
+let hero={x:150,y:112},route=[],talk=-1,keys=new Set(),clock=0,saveOK=true
+try{let old=JSON.parse(localStorage.getItem(key));if(old&&old.q>=0&&old.q<=40&&Array.isArray(old.log))s=old}catch{saveOK=false}
+function save(){try{localStorage.setItem(key,JSON.stringify(s))}catch{saveOK=false}}
+const npc=[['小禾','车站的末班车改点了。能帮我把通知贴到学校吗？','一起贴通知','人脉'],['周叔','摊子上的账怎么也对不上。帮我看看？','一起核账','技能'],['阿远','好久没见，陪我沿河走一段吧。','一起散步','健康'],['小满','刚洗出来的照片里，有一张拍到了你。','坐下聊聊','人脉']]
+function eventId(){return s.event??Math.floor(Math.random()*4)}
+function door(i){return [34+i%4*74,i<4?86:182]}
+function meet(){return position(s.event)}
+function near(x,y){return Math.hypot(x-hero.x,y-hero.y)<14}
+function choose(i){
+ if(bay||s.q>=40||sel>=0||talk>=0||s.used.includes(i))return
+ const [x,y]=i>8?position(i-9):i===8?meet():door(i)
+ keys.clear()
+ let lane=[76,150,224].sort((a,b)=>Math.abs(a-hero.x)-Math.abs(b-hero.x))[0]
+ route=[]
+ if(hero.y>123)route.push([lane,hero.y],[lane,112])
+ if(y>123){lane=x<76?76:x>224?224:x-76<37?76:x<187?150:224;route.push([lane,112],[lane,y])}
+ route.push([x,y,i])
+}
+function enter(i){if(i>=13)return discover(i);stop();story='';inside={x:150,y:184};face='up';topic=-1;if(i>=8){talk=i===8?s.event:i-9;hero.x=position(talk)[0]+11}else if(!s.used.includes(i))sel=i;render()}
+function leave(){stop();bay=false;story="";sel=talk=-1;render()}
+function answer(yes){
+ if(talk<0||s.met||talk!==s.event)return
+ const [name,,what,stat]=npc[talk],field={'技能':'skill','人脉':'friends','健康':'hp'}[stat]
+ if(yes){if(s.memory[talk]==='missed')delete s.memory[talk];s[field]=Math.min(field==='hp'?100:Infinity,s[field]+(field==='hp'?5:2));s.contacts[talk]=closeness(talk)+1;s.last[talk]=s.q}
+ s.met=true;s.log.unshift(calendar(s.q)[0]+' Q'+calendar(s.q)[1]+'　'+name+' · '+(yes?what:'挥手道别'));leave()
+}
+const lives=[
+ ['#4178ac','校园志愿者|网课助教|乡村教师|教研组长','我在给夜班车画一张时刻表。|今天有个孩子一直没开摄像头，后来才知道他和姐姐共用一部手机。|第一份工资买了半箱绘本。|他们把我的旧教案装订起来了，封面还是学生画的。','一起读书',6,'你还留着那张书签吗？','坐末班车去看海','下次想一起选本书。'],
+ ['#855237','早餐摊主|外卖档主|小店老板|学徒师傅','每天四点醒，比闹钟还准。|一早煎了三十个饼，骑手只来取了两个。|店招终于挂上了，太太嫌字小。|徒弟今天第一次独自开张，我在街对面看了一早上。','逛早市',3,'那天你帮我挑的葱真香。','攒够钱买台小货车','周末的早市很热闹。'],
+ ['#398171','校队替补|独自训练|康复师|社区教练','我又坐了一场冷板凳。|跑道封了，我在楼梯间跑了十层。|今天有位病人终于能自己走到门口了。|我带的第一批孩子已经比我跑得快。','沿河慢跑',7,'上次你陪我跑完最后那段，我一直记着。','办一场不用报名费的比赛','我还想再跑一次河堤。'],
+ ['#a15182','摄影社新人|街巷记录者|自由摄影师|策展人','第一卷胶片全过曝了，倒有一张很像梦。|我隔着窗户拍了一整年的街道。|婚礼拍完，新娘只要了奶奶那张。|展厅里挂着十年前的老街，大家都在找自己。','整理相册',4,'那张合照被我放在相册第一页了。','把街坊的老照片办成展览','想找个人帮我一起挑照片。']
+]
+function phase(i){return s.q<8?0:s.q<20?1:s.q<30+i?2:3}
+function job(i){return lives[i][1].split('|')[phase(i)]}
+function position(i){
+ const morning=[[0,3,1,2],[2,3,0,1],[0,2,1,3],[1,3,2,0]][phase(0)]
+ const col=s.used.length?[2,0,3,1][i]:morning[i]
+ return [32+74*col,107]
+}
+function closeness(i){return Math.max(0,(s.contacts[i]||0)-Math.floor(Math.max(0,s.q-(s.last[i]??s.q)-1)/4))}
+function stamp(){return calendar(s.q)[0]+' Q'+calendar(s.q)[1]+'　'}
+function destination(i){return i===3&&s.q+1>=8&&s.q+1<20?6:lives[i][4]}
+function chat(k){
+ let i=talk
+ if(i<0)return
+ if(s.said[i]!==s.q){
+ s.contacts[i]=closeness(i)+1;s.said[i]=s.last[i]=s.q
+ }
+ topic=k;render()
+}
+function invite(){
+ if(talk<0||s.plan||s.q>=39||!closeness(talk))return
+ s.plan={who:talk,q:s.q+1,place:destination(talk)}
+ s.log.unshift(stamp()+'和'+npc[talk][0]+'约好下季去'+places[s.plan.place][0]);leave()
+}
+function act(n){
+ const p=s.plan
+ if(p&&p.q===s.q&&(p.place===sel||n.q!==s.q)){
+ const i=p.who,ok=p.place===sel
+ n.memory[i]=ok?'kept':'missed'
+ n.contacts[i]=Math.max(0,closeness(i)+(ok?2:-1));n.last[i]=s.q
+ if(ok)n.friends+=3
+ n.log.unshift(stamp()+npc[i][0]+(ok?' · 如约见面，人脉 +3':' · 你没赴约，关系疏远了'))
+ n.plan=null
+ }
+ if(n.q!==s.q){n.met=false;delete n.event}
+ commute={from:lives.map((_,i)=>walker(i)),start:clock}
+ if(n.q!==s.q)delete n.incident
+ s=n;leave()
+}
+function conversation(line){
+ const i=talk,[name,msg,what,stat]=npc[i],l=lives[i],r=closeness(i)
+ line('small',job(i)+'　·　'+(r>=6?'知己':r>=3?'好友':r?'熟人':'初识')+'　'+r)
+ line('h2',name)
+ let memory=s.memory[i]==='missed'?'上次等到天都黑了，你没来。':s.memory[i]==='kept'?l[5]:r?l[7]:'今天过得怎么样？'
+ line('p',topic===0?l[2].split('|')[phase(i)]:topic===1?'要说愿望，我想'+l[6]+'。'+(r>=3?'这事我只跟你说过。':''):memory)
+ if(i===s.event&&!s.met){
+ line('p',msg);line('button',what+' · '+stat+(stat==='健康'?' +5':' +2')).onclick=()=>answer(true)
+ line('button','这次先不了').onclick=()=>answer(false)
+ }
+ let group=line('div','');group.className='row'
+ ;['聊近况','谈梦想','聊往事'].forEach((t,k)=>{let b=document.createElement('button');b.textContent=t;b.onclick=()=>chat(k);group.append(b)})
+ if(!s.plan&&s.q<39&&r)line('button','约下季去'+places[destination(i)][0]+' · '+l[3]).onclick=invite
+ if(!r)line('small','先聊聊，再约下季见面')
+ line('button','回到街上').onclick=leave
+}
+let topic=-1
+function roster(line){
+ let group=line('div','');group.className='people'
+ npc.forEach(([name],i)=>{
+ let b=document.createElement('button')
+ b.textContent=(i===s.event&&!s.met?'◆ ':'')+name+' · '+job(i)+'　'+places[(position(i)[0]-32)/74][0]+'附近'
+ b.style.borderLeft='6px solid '+lives[i][0]
+ b.onclick=()=>choose(9+i);group.append(b)
+ })
+}
+
+let bay=false,inside={x:150,y:184},face='down',story='',commute=null
+const clues=['借书卡的背面画着一座灯塔，旁边写着“等天黑”。','旧工牌里夹着一张轮渡票。','柜台下的纪念币刻着河湾大桥。','木箱里有一块生锈的灯塔门牌。','留言簿上写着“最后一班渡船，等你”。','老照片里，白衣护士们正站在码头边。','书桌下藏着小时候画的河湾地图。','石凳下刻着“收集三条线索，傍晚去灯塔”。']
+const incidents=[
+ ['跑散的乐队','街头乐队少了个打拍子的人，鼓手把铃鼓递给了你。','跟着节奏敲一曲','friends',2,'人脉'],
+ ['搁浅的小船','船夫正用肩膀顶住船舷，绳结怎么也解不开。','学着解开绳结','skill',2,'技能'],
+ ['临时放映场','白布挂上了树枝，第一排还空着。','坐下看完老电影','hp',6,'健康'],
+ ['黄昏花市','卖花的奶奶赶着收摊，想请你帮忙送最后一束花。','替她跑一趟','cash',35,'现金']
+]
+function stop(){keys.clear();route=[]}
+function district(on){
+ if(s.q>=40||sel>=0||talk>=0)return
+ stop();bay=on;hero=on?{x:17,y:116}:{x:277,y:110};story='';face=on?'right':'left';render()
+}
+function mark(x,y){
+ y+=Math.round(Math.sin(clock/290)*2)
+ rect(x-1,y-5,3,11,'#fff8b2');rect(x-4,y-1,9,3,'#fff8b2');rect(x-1,y-1,3,3,'#ec9f32')
+}
+function harbor(){
+ const night=!!s.used.length
+ rect(0,0,300,210,night?'#605b88':'#99cfdb')
+ rect(0,42,300,32,night?'#df8e79':'#ffe4b8')
+ for(let k=-13;k<=13;k++){let w=Math.floor(Math.sqrt(169-k*k));rect(166-w,39+k,2*w+1,1,'#fff5be')}
+ for(let j=0;j<26;j++){let h=(j*37)%29+8;rect(j*12,78-h,11,h,night?'#484b68':'#648697');for(let k=6;k<h;k+=7)rect(j*12+3,78-k,4,3,night?'#ffd78b':'#afcfc9')}
+ rect(0,72,300,138,night?'#334a6c':'#388d9d')
+ for(let j=0;j<75;j++)rect(Math.floor((j*61+clock/120)%300),75+j*17%131,6+j%9,1,night?'#8188aa':'#81c3c6')
+ for(let k=0;k<10;k++)rect(149+k%4*5,73+k*3,21,1,'#ffd296')
+ for(let x=0;x<300;x+=12){rect(x,103,11,42,'#c0885d');rect(x,145,12,5,'#6a4742')}
+ for(let x=8;x<300;x+=27){rect(x,94,4,16,'#6d4435');rect(x,139,5,21,'#694435')}
+ rect(0,98,300,2,'#efc793')
+ for(let y=144;y<198;y+=6)rect(131,y,39,5,'#b8815b')
+ rect(237,48,29,56,'#fff0ce');rect(237,62,29,12,'#c85642');rect(234,42,35,8,'#374050')
+ rect(240,26,23,16,'#513f4a');rect(244,28,15,12,'#ffdf89');rect(236,22,31,5,'#b44842');rect(243,17,17,5,'#b44842')
+ if(night)for(let x=0;x<150;x++)rect(239-x,33-Math.floor(x/9),1,2+Math.floor(x/5),'#fff2a940')
+ rect(61,85,51,20,'#834c38');for(let i=0;i<7;i++)rect(58+i*8,73,8,14,i%2?'#e06a47':'#ffe8b9')
+ person(85,103,'#35857c')
+ if(s.incidentQ!==s.q)mark(86,100)
+ mark(150,184);if(night&&s.found.length>=3&&!s.beacon)mark(252,97)
+ person(hero.x,hero.y,'#e34d38',!!(keys.size||route.length),face)
+}
+function discover(id){
+ stop()
+ if(id===13&&bay){district(false);return}
+ if(id===14&&bay){
+ if(s.incidentQ===s.q){story='今天的集市已经散场了。';render();return}
+ const [title,,action,field,value,caption]=incidents[s.incident]
+ const gain=field==='hp'?Math.min(100-s.hp,value):value
+ s[field]+=gain;s.incidentQ=s.q;story=action+'，'+caption+' +'+gain
+ s.log.unshift(stamp()+title+' · '+story)
+ }else if(id===15&&bay){
+ story='桥板下面有一行小字：找到三处室内线索，傍晚到东边的灯塔来。'
+ }else if(id===16&&bay){
+ if(s.beacon)story='灯塔还亮着。那封信已经收在你的手记里。'
+ else if(s.found.length<3||!s.used.length)story='门锁着。也许栈桥尽头有提示。'
+ else{s.beacon=true;s.skill+=5;s.friends+=3;story='灯室里藏着十七岁的你写给未来的信：“记得回来看看。” 技能 +5，人脉 +3';s.log.unshift(stamp()+'点亮灯塔 · '+story)}
+ }else if(id===17&&sel>=0){
+ story=clues[sel]
+ if(!s.found.includes(sel)){s.found.push(sel);s.log.unshift(stamp()+places[sel][0]+' · '+story)}
+ }
+ render()
+}
+function moveFace(x,y){if(x||y)face=Math.abs(x)>Math.abs(y)?(x>0?'right':'left'):(y>0?'down':'up')}
+function walker(i){
+ let [x,y]=position(i)
+ if(commute){
+ const f=Math.min(1,(clock-commute.start)/4800),from=commute.from[i][0]
+ if(f<1)return [from+(x-from)*f,103+i*4,x>from?'right':'left',x!==from]
+ }
+ return [x+Math.round(5*Math.sin(clock/1100+i)),y,'down',false]
+}
+function walkTo(x,y,id){
+ stop()
+ if(bay&&(hero.y>142||y>142))route.push([150,126])
+ route.push([x,y,id])
+}
+function explore(line){
+ line('small','东岸　/　河湾老码头');line('h2',s.used.length?'晚潮':'早市')
+ if(story)line('p',story).className='plan'
+ if(s.incidentQ!==s.q){
+ const [title,msg,action,,,cap]=incidents[s.incident]
+ line('p',title+' · '+msg)
+ line('button',action+'  /  '+cap).onclick=()=>walkTo(86,117,14)
+ }
+ line('button','去栈桥尽头').onclick=()=>walkTo(150,190,15)
+ line('button','探访灯塔 · '+s.found.length+' / 8 条线索').onclick=()=>walkTo(252,117,16)
+ line('button','← 回到主街').onclick=()=>district(false)
+ line('small','本季街头事件只奖励一次。探索不占用行动。')
+}
+
+function person(x,y,color,walking=false,dir='down'){
+ x=Math.round(x);y=Math.round(y)
+ let k=walking?[0,2,0,-2][Math.floor(clock/110)%4]:0;y+=Math.abs(k)/2
+ rect(x-5,y-1,11,2,'#25334466');rect(x-3,y-5,3,5-Math.max(0,k),'#253344');rect(x+1,y-5,3,5+Math.min(0,k),'#253344')
+ rect(x-4,y-10,9,6,color);rect(x-5,y-9+k,2,4,'#efb788');rect(x+4,y-9-k,2,4,'#efb788')
+ rect(x-3,y-16,7,7,'#ffd0a4');rect(x-4,y-17,9,4,'#433642');rect(x-4,y-14,2,3,'#433642')
+ if(dir==='up'){rect(x-4,y-15,9,5,'#433642');rect(x-3,y-9,7,5,'#663e30');rect(x-2,y-8,5,2,'#cb965e')}
+ else if(dir==='down'){for(let a of [-1,2])rect(x+a,y-12,1,1,'#302738')}
+ else{let d=dir==='left'?-1:1;rect(x+(d<0?1:-4),y-15,4,6,'#433642');rect(x+3*d,y-12,1,1,'#302738');rect(x+4*d,y-11,1,1,'#ffd0a4');rect(x-1+k,y-8,3,4,'#efb788')}
+}
+function room(i){
+ if(i===7){rect(0,0,300,210,'#98bf99');rect(0,90,300,32,'#72a4ae');rect(125,80,50,52,'#b88557')
+ for(let j=0;j<8;j++){let x=j*39;rect(x,65,6,22,'#87563a');rect(x-9,43,26,27,'#46765a');rect(x-6,36,20,22,'#609761')}
+ rect(0,160,300,28,'#dfc898');return}
+ let tone=['#48776b','#617997','#608987','#b55e42','#925446','#628b93','#ab755e'][i]
+ rect(0,0,300,210,'#d3a776');rect(0,0,300,103,'#f6dfb8');rect(0,89,300,18,tone)
+ for(let y=108;y<210;y+=13)rect(0,y,300,1,'#bc8a60')
+ for(let x of [22,211]){rect(x,15,66,59,'#674946');rect(x+4,19,58,51,s.used.length?'#655782':'#9dcada');rect(x+31,17,3,54,'#fff1cc');rect(x,43,66,3,'#fff1cc')}
+ rect(104,18,90,48,tone)
+ if(i===5){rect(142,25,14,33,'#fff');rect(132,35,34,13,'#fff')}
+ else for(let a=0;a<4;a++)rect(114,27+a*9,62-a*7,2,'#fff1cc')
+ for(let x of [14,229]){rect(x,101,57,60,'#66493e');for(let a=0;a<3;a++)for(let b=0;b<7;b++)rect(x+4+b*7,105+a*19,5,14,['#64928d','#fdd477','#d68458'][(i+a+b)%3])}
+ person(151,116,tone);rect(82,112,135,28,tone);rect(79,109,141,7,'#ffdb99')
+ if(i===6){rect(85,109,130,27,'#b96b58');rect(89,112,38,18,'#fff3cd')}
+ else if(i===4){for(let x of [104,141,178])rect(x,101,9,10,'#fff1cc')}
+ else{rect(105,91,30,20,'#364353');rect(108,94,24,13,'#89c7c7')}
+
+}
+function paint(){
+ if(sel>=0){room(sel);if(!s.found.includes(sel))mark(95,158);person(inside.x,inside.y,'#e34d38',!!(keys.size||route.length),face);return}
+ if(bay)return harbor()
+ draw(calendar(s.q)[0])
+ if(s.used.length)rect(0,0,300,210,'#28225655')
+ if(s.q===40){$('#weather').textContent='元旦';return}
+ lives.forEach((l,i)=>{let [x,y,d,m]=walker(i);person(x,y,l[0],m,d)})
+ if(!s.met){let [x,y]=walker(s.event);x=Math.round(x);rect(x-1,y-24,3,4,'#fff180');rect(x-1,y-19,3,1,'#fff180')}
+ person(hero.x,hero.y,'#e34d38',!!(keys.size||route.length),face)
+ rect(Math.round(hero.x)-2,Math.round(hero.y)-21,5,2,'#fff')
+ let weather=s.q%4===3?'雪':s.q%5===1?'雨':'晴'
+ if(weather!=='晴')for(let i=0;i<55;i++)rect((i*73+Math.floor(clock/180))%300,(i*37+Math.floor(clock/(weather==='雨'?20:95)))%210,1,weather==='雨'?4:1,'#e3f7ffbc')
+ $('#weather').textContent=(s.used.length?'傍晚':'上午')+' · '+weather
+}
+function tick(t){
+ let speed=Math.max(0,Math.min(4,(t-clock)*.095));clock=t
+ if(s.q<40&&talk<0){
+ const actor=sel>=0?inside:hero
+ if(route.length){
+ let [x,y,i]=route[0]
+ if(i>=8&&i<=12)[x,y]=walker(i===8?s.event:i-9)
+ let dx=x-actor.x,dy=y-actor.y,dist=Math.hypot(dx,dy)
+ moveFace(dx,dy)
+ if(dist<=speed){actor.x=x;actor.y=y;route.shift();if(i!==undefined)enter(i)}
+ else{actor.x+=speed*dx/dist;actor.y+=speed*dy/dist}}
+ else if(keys.size){
+ const has=(a,b)=>Number(keys.has(a)||keys.has(b)),dx=has('d','arrowright')-has('a','arrowleft'),dy=has('s','arrowdown')-has('w','arrowup')
+ moveFace(dx,dy)
+ const x=actor.x+speed*dx,y=actor.y+speed*dy
+ function ok(x,y){
+ if(x<6||x>294||y>205)return false
+ if(sel>=0)return y>=166||(y>=144&&x>76&&x<224)
+ if(bay)return y>=110&&(y<=142||(x>=136&&x<=164&&y<=196))
+ return y>=84&&(y<=123||y>=181||[76,150,224].some(a=>Math.abs(x-a)<9))}
+ if(ok(x,actor.y))actor.x=x;if(ok(actor.x,y))actor.y=y
+ if(sel<0&&!bay&&x>294&&hero.y<=123)district(true)
+ else if(bay&&x<6)district(false)
+ }}
+ paint();requestAnimationFrame(tick)
+}
+window.onblur=()=>keys.clear()
+window.onkeyup=e=>keys.delete(e.key.toLowerCase())
+window.onkeydown=e=>{
+ let k=e.key.toLowerCase()
+ if(k==='escape'){route=[];leave();return}
+ if(talk>=0||s.q>=40)return
+ if(['arrowup','arrowdown','arrowleft','arrowright','w','a','s','d'].includes(k)){e.preventDefault();route=[];keys.add(k)}
+ if(k==='e'&&!e.repeat){
+ if(sel>=0){if(Math.hypot(inside.x-95,inside.y-166)<16)discover(17);else walkTo(95,166,17);return}
+ if(bay){for(let [x,y,id] of [[86,117,14],[150,190,15],[252,117,16]])if(near(x,y))return discover(id);return}
+ for(let j=0;j<4;j++)if(near(...walker(j)))return enter(9+j);for(let i=0;i<8;i++)if(near(...door(i)))return enter(i)}
+}
+canvas.onclick=e=>{
+ if(talk>=0||s.q>=40)return
+ let r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*300/r.width,y=(e.clientY-r.top)*210/r.height
+ if(sel>=0)return walkTo(95,166,17)
+ if(bay)return y>150?walkTo(150,190,15):x>180?walkTo(252,117,16):walkTo(86,117,14)
+ for(let j=0;j<4;j++)if(Math.hypot(x-walker(j)[0],y-walker(j)[1]+7)<17)return choose(9+j)
+ if(y<87||y>125)choose(Math.min(3,Math.floor(x/75))+(y>125?4:0))
+}
+
+function render(){
+ s.found??=[];s.incident??=Math.floor(Math.random()*incidents.length)
+ s.contacts=s.contacts||{};s.last=s.last||{};for(let id in s.contacts)if(s.last[id]==null)s.last[id]=s.q;s.memory=s.memory||{};s.said=s.said||{};s.event=eventId();save()
+ $('#saving').textContent=saveOK?'浏览器本地自动保存':'无法自动保存，请勿关闭页面'
+
+ let [y,t,age,title]=calendar(s.q),end=s.q===40
+ $('#chapter').textContent=title;$('#date').textContent=y+' 年 '+(end?'元旦':('第 '+t+' 季度'))+'　'+age+' 岁'
+ $('progress').value=s.q;$('#stats').textContent='现金 ¥'+s.cash+'　技能 '+s.skill+'　人脉 '+s.friends+'　健康 '+s.hp
+ $('#hint').textContent=end?'十年 · 80 次选择':('第 '+(s.q+1)+' / 40 季　请选择 '+(2-s.used.length)+' 处不同地点')
+ paint();document.querySelectorAll('section button').forEach(b=>b.remove())
+ let a=$('aside');a.innerHTML=''
+ function line(tag,str){let e=document.createElement(tag);e.textContent=str;a.append(e);return e}
+ if(s.plan&&!end)line('p',(s.plan.q===s.q?'本季赴约':'下季有约')+' · '+npc[s.plan.who][0]+'在'+places[s.plan.place][0]+'等你，到那里完成一次行动。').className='plan'
+ if(end){if(s.beacon)line('p','灯塔里的信还在。十年前写下的那句“记得回来看看”，今天终于有了回音。');line('h2','十七岁那年，你以为十年很长。');line('p','二十七岁这年，你才发现，十年不过是几个回头的瞬间。');line('p','还记得你的第一步吗？'+s.log.filter(x=>x.includes('现金')).at(-1));npc.forEach(([name],i)=>line('p',name+' · '+job(i)+' · '+(closeness(i)>=3?'还常联系':'渐渐走远')))}
+ else if(bay)explore(line)
+ else if(talk>=0)conversation(line)
+ else{
+ if(sel<0)places.forEach((p,i)=>{let b=document.createElement('button');b.textContent=(s.plan?.q===s.q&&s.plan.place===i?"★ ":"")+p[0];b.style.left=(34+i%4*74)/3+'%';b.style.top=(i<4?34:72)+'%';b.disabled=s.used.includes(i);b.className=i===sel?'active':'';b.onclick=()=>choose(i);$('section').append(b)})
+ if(sel<0){line('h2','今天去哪儿？')
+ line('button','向东探索 · 河湾老码头 →').onclick=()=>district(true)
+ if(s.beacon)line('small','已发现 · 灯塔里的信')
+ line('small','街坊 · 点击寻人　◆ 有事相托')
+ roster(line)
+ line('p','红衣服的是你。向东走到街尾可到河湾，进入建筑后按 E 找线索。用 WASD 或方向键沿街走，靠近门口或黄标人物按 E，按 Esc 返回。')
+ line('p','点击地图上的地点。每季走访两处，完成第二次行动后进入下一季。');line('p','积累技能能提高工作收入，认识更多人能帮你摆摊。健康不足时，回家休息或去公园走走。')}
+ else{let [intro,...choices]=options(s.q,sel);line('h2',places[sel][0]);line('p',intro)
+ if(story)line('p',story).className='plan'
+ line('button',s.found.includes(sel)?'重读线索':'走近光点 · 查看线索').onclick=()=>walkTo(95,166,17)
+ choices.forEach(([name,c,u,v,h],k)=>{let n=step(s,sel,k),b=line('button',name+' · '+(n?['现金','技能','人脉','健康'].map((x,j)=>[x,n[['cash','skill','friends','hp'][j]]-s[['cash','skill','friends','hp'][j]]]).filter(r=>r[1]).map(([x,d])=>x+(d>0?'+':'')+d).join(' '):name==='维护系统'&&s.skill<35?'需技能 35':'现金或健康不足'));b.disabled=!n;b.onclick=()=>{act(n)}})}
+ }
+ if(sel>=0)line('button','← 回到街上').onclick=leave
+ $('#journal').innerText=s.log.join('\n')||'2018 年，第一张空白的日历。'
+}
+$('#export').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(s)],{type:'application/json'}));a.download='TenYears-Q'+(s.q+1)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+function valid(v){
+ const idx=(x,m)=>Number.isInteger(x)&&x>=0&&x<m
+ return v&&(!v.found||Array.isArray(v.found)&&v.found.every(i=>idx(i,8)))&&(v.incident==null||idx(v.incident,4))&&idx(v.q,41)&&Array.isArray(v.used)&&v.used.length<=1&&v.used.every(i=>idx(i,8))&&Array.isArray(v.log)&&v.log.every(l=>typeof l==='string')&&['cash','hp','skill','friends'].every(k=>Number.isFinite(v[k]))&&idx(v.event,4)&&(!v.plan||(idx(v.plan.place,8)&&idx(v.plan.who,4)&&idx(v.plan.q,40)))&&['contacts','memory','said','last'].every(k=>v[k]==null||typeof v[k]==='object')
+}
+$('#importSave').onclick=()=>$('#file').click()
+$('#file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return
+ e.target.value=''
+ try{if(file.size>1000000)throw Error();let v=JSON.parse(await file.text());if(!valid(v))throw Error()
+ if(confirm('载入存档并替换当前进度？')){s=v;route=[];keys.clear();hero={x:150,y:112};commute=null;leave()}}
+ catch{alert('无法读取，请使用《十年》导出的 JSON 存档。')}
+}
+$('#reset').onclick=()=>{if(confirm('清空本页进度并重新开始？')){s=JSON.parse(initial);hero={x:150,y:112};commute=null;route=[];keys.clear();leave()}}
+render();requestAnimationFrame(tick)
+</script></html>
